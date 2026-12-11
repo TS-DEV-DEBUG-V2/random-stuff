@@ -1,4 +1,4 @@
-name: Sync LobCorp to R2
+name: Sync Subnautica to R2
 
 on:
   workflow_dispatch:
@@ -8,10 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       R2_BUCKET: nostaligafun-files
-      R2_DEST_PATH: games/games-accualy/OTHER/LobotomyCorporation_Data
+      R2_DEST_PATH: games/games-accualy/OTHER/Subnautica_Data
     steps:
       - name: Clone repo
-        run: git clone --depth=1 https://github.com/Reeyuki/lobcorp.git repo
+        run: git clone --depth=1 https://github.com/slqntdevss/SubnauticaPort.git repo
 
       - name: Install rclone
         run: curl https://rclone.org/install.sh | sudo bash
