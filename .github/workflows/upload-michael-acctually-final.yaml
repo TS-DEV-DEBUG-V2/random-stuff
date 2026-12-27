@@ -1,4 +1,4 @@
-name: a upload christmas chronicals
+name: a upload christmas chronicals 2
 on:
   workflow_dispatch:
 jobs:
@@ -6,8 +6,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      MAGNET: "/assets/christmas1.torrent"
-      OUTPUT_FILENAME: "the-christmas-chronicles.mp4"
+      MAGNET: "/assets/christmas2.torrent"
+      OUTPUT_FILENAME: "the-christmas-chronicles-2.mp4"
       R2_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/movies"
       TIMELINES_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/timelines/movies"
     steps:
