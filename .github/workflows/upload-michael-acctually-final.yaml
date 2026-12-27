@@ -1,4 +1,4 @@
-name: MICHAEL FINAL
+name: a upload christmas chronicals
 on:
   workflow_dispatch:
 jobs:
@@ -6,8 +6,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      MAGNET: "/assets/Michael (2026) [1080p] [WEBRip] [5.1] [YTS.BZ].torrent"
-      OUTPUT_FILENAME: "michael.mp4"
+      MAGNET: "/assets/christmas1.torrent"
+      OUTPUT_FILENAME: "the-christmas-chronicles.mp4"
       R2_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/movies"
       TIMELINES_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/timelines/movies"
     steps:
