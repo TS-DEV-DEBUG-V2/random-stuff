@@ -1,4 +1,4 @@
-name: Sync Subnautica to R2
+name: A Sync schedule I to R2
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ jobs:
       R2_DEST_PATH: games/games-accualy/OTHER/Subnautica_Data
     steps:
       - name: Clone repo
-        run: git clone --depth=1 https://github.com/slqntdevss/SubnauticaPort.git repo
+        run: git clone --depth=1 https://github.com/thirstygithub/schedule-1-web.git repo
 
       - name: Install rclone
         run: curl https://rclone.org/install.sh | sudo bash
