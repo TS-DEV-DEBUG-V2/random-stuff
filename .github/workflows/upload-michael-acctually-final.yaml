@@ -1,7 +1,25 @@
-name: a upload avengers doomsday
+name: A UNIVERSAL UPLOADER
 
 on:
   workflow_dispatch:
+    inputs:
+      torrent_filename:
+        description: "Torrent filename inside assets/ (e.g. vid.torrent)"
+        required: false
+        type: string
+      magnet:
+        description: "Magnet link (leave empty if using a torrent file)"
+        required: false
+        type: string
+      output_filename:
+        description: "Output filename (e.g. movie.mp4)"
+        required: true
+        type: string
+      convert_mkv:
+        description: "Convert MKV to MP4 — ONLY enable when the downloaded video is MKV!"
+        required: true
+        default: false
+        type: boolean
 
 jobs:
   copy:
@@ -9,12 +27,57 @@ jobs:
     timeout-minutes: 350
 
     env:
-      MAGNET: "magnet:?xt=urn:btih:0DB8D1EE7EE01062E2E321838F2BCBC167B2CC26&dn=Avengers%20Doomsday%202026%20iNTERNAL%201080p%2010bit%20HDRip%202CH%20x265%20HEVC-ASP&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Ftracker.bittor.pw%3A1337%2Fannounce&tr=udp%3A%2F%2Fpublic.popcorn-tracker.org%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.dler.org%3A6969%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fglotorrents.pw%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftorrent.gresille.org%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337&tr=udp%3A%2F%2Ftracker.internetwarriors.net%3A1337"
-      OUTPUT_FILENAME: "avengers-doomsday.mp4"
+      TORRENT_FILENAME: ${{ inputs.torrent_filename }}
+      MAGNET: ${{ inputs.magnet }}
+      OUTPUT_FILENAME: ${{ inputs.output_filename }}
+      CONVERT_MKV: ${{ inputs.convert_mkv }}
       R2_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/movies"
       TIMELINES_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/timelines/movies"
 
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate inputs
+        run: |
+          set -e
+
+          if [ -z "$TORRENT_FILENAME" ] && [ -z "$MAGNET" ]; then
+            echo "::error::Provide a torrent filename or magnet link."
+            exit 1
+          fi
+
+          if [ -n "$TORRENT_FILENAME" ] && [ -n "$MAGNET" ]; then
+            echo "::error::Provide only one download source."
+            exit 1
+          fi
+
+          if [ -n "$TORRENT_FILENAME" ]; then
+            if [[ "$TORRENT_FILENAME" == */* || "$TORRENT_FILENAME" != *.torrent ]]; then
+              echo "::error::Invalid torrent filename."
+              exit 1
+            fi
+
+            if [ ! -f "$GITHUB_WORKSPACE/assets/$TORRENT_FILENAME" ]; then
+              echo "::error::Torrent file not found in assets/"
+              exit 1
+            fi
+          fi
+
+          if [ -n "$MAGNET" ] && [[ "$MAGNET" != magnet:\?* ]]; then
+            echo "::error::Invalid magnet link."
+            exit 1
+          fi
+
+          if [[ ! "$OUTPUT_FILENAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9._\ -]*\.[a-zA-Z0-9]+$ ]]; then
+            echo "::error::Invalid output filename."
+            exit 1
+          fi
+
+          if [ "$CONVERT_MKV" = "true" ] && [[ "${OUTPUT_FILENAME,,}" != *.mp4 ]]; then
+            echo "::error::MKV conversion requires an .mp4 output filename."
+            exit 1
+          fi
+
       - name: Install deps
         run: |
           curl https://rclone.org/install.sh | sudo bash
@@ -28,6 +91,7 @@ jobs:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
         run: |
           mkdir -p ~/.config/rclone
+
           cat > ~/.config/rclone/rclone.conf <<EOF
           [r2]
           type = s3
@@ -37,13 +101,23 @@ jobs:
           endpoint = ${R2_ENDPOINT}
           acl = private
           EOF
+
           chmod 600 ~/.config/rclone/rclone.conf
 
-      - uses: actions/checkout@v4
-
-      - name: Download from torrent
+      - name: Download torrent or magnet
         run: |
+          set -e
+
           mkdir -p downloads
+
+          if [ -n "$TORRENT_FILENAME" ]; then
+            SOURCE="$GITHUB_WORKSPACE/assets/$TORRENT_FILENAME"
+            echo "Downloading from torrent file: $TORRENT_FILENAME"
+          else
+            SOURCE="$MAGNET"
+            echo "Downloading from magnet link"
+          fi
+
           aria2c \
             --dir=downloads \
             --seed-time=0 \
@@ -52,72 +126,160 @@ jobs:
             --split=16 \
             --summary-interval=30 \
             --bt-save-metadata=false \
-            "$MAGNET"
+            "$SOURCE"
 
           echo "Downloaded files:"
           find downloads -type f -exec ls -lh {} \;
 
-      - name: Convert HEVC MKV to H264 MP4
+      - name: Detect downloaded video
         run: |
           set -e
 
-          MKV=$(find downloads -type f -iname "*.mkv" ! -iname "*sample*" | head -n1)
+          VIDEO=$(python3 - <<'PY'
+          from pathlib import Path
 
-          if [ -z "$MKV" ]; then
-            echo "No valid MKV file found"
-            find downloads -type f
+          extensions = {
+              ".mkv", ".mp4", ".avi", ".mov",
+              ".webm", ".m4v", ".ts", ".wmv"
+          }
+
+          videos = [
+              p for p in Path("downloads").rglob("*")
+              if p.is_file()
+              and p.suffix.lower() in extensions
+              and "sample" not in p.name.lower()
+          ]
+
+          if not videos:
+              raise SystemExit("No valid video found")
+
+          print(max(videos, key=lambda p: p.stat().st_size))
+          PY
+          )
+
+          if [ -z "$VIDEO" ]; then
+            echo "::error::No valid video found."
             exit 1
           fi
 
-          echo "Original file:"
-          ls -lh "$MKV"
+          echo "Detected video: $VIDEO"
+          ls -lh "$VIDEO"
 
-          ffmpeg -hide_banner -y -stats \
-            -i "$MKV" \
-            -map 0:v:0 \
-            -map '0:a:0?' \
-            -c:v libx264 \
-            -preset veryfast \
-            -crf 20 \
-            -pix_fmt yuv420p \
-            -c:a aac \
-            -profile:a aac_low \
-            -b:a 192k \
-            -ac 2 \
-            -sn \
-            -dn \
-            -movflags +faststart \
-            "downloads/$OUTPUT_FILENAME"
+          mkdir -p output
 
-          echo "Converted file:"
-          ls -lh "downloads/$OUTPUT_FILENAME"
+          echo "VIDEO_SOURCE=$VIDEO" >> "$GITHUB_ENV"
 
-          rm -f "$MKV"
+      - name: Convert MKV or preserve original video
+        run: |
+          set -e
+
+          VIDEO="$VIDEO_SOURCE"
+          DEST="output/$OUTPUT_FILENAME"
+
+          if [ "$CONVERT_MKV" = "true" ]; then
+
+            if [[ "${VIDEO,,}" != *.mkv ]]; then
+              echo "::error::MKV conversion was enabled, but the downloaded video is not MKV."
+              exit 1
+            fi
+
+            VIDEO_CODEC=$(ffprobe \
+              -v error \
+              -select_streams v:0 \
+              -show_entries stream=codec_name \
+              -of default=noprint_wrappers=1:nokey=1 \
+              "$VIDEO")
+
+            AUDIO_CODEC=$(ffprobe \
+              -v error \
+              -select_streams a:0 \
+              -show_entries stream=codec_name \
+              -of default=noprint_wrappers=1:nokey=1 \
+              "$VIDEO")
+
+            echo "Detected video codec: $VIDEO_CODEC"
+            echo "Detected audio codec: $AUDIO_CODEC"
+
+            if [ "$VIDEO_CODEC" = "h264" ]; then
+              echo "Already H.264. Copying video without re-encoding."
+
+              VIDEO_ARGS=(
+                -c:v copy
+              )
+            else
+              echo "Converting $VIDEO_CODEC to H.264."
+
+              VIDEO_ARGS=(
+                -c:v libx264
+                -preset veryfast
+                -crf 20
+                -pix_fmt yuv420p
+              )
+            fi
+
+            ffmpeg -hide_banner -y -stats \
+              -i "$VIDEO" \
+              -map 0:v:0 \
+              -map '0:a:0?' \
+              "${VIDEO_ARGS[@]}" \
+              -c:a aac \
+              -profile:a aac_low \
+              -b:a 192k \
+              -ac 2 \
+              -sn \
+              -dn \
+              -movflags +faststart \
+              "$DEST"
+
+            rm -f "$VIDEO"
+
+          else
+
+            SOURCE_EXT="${VIDEO##*.}"
+            OUTPUT_EXT="${OUTPUT_FILENAME##*.}"
+
+            if [ "${SOURCE_EXT,,}" != "${OUTPUT_EXT,,}" ]; then
+              echo "::error::Output extension does not match the downloaded video. Enable MKV conversion if appropriate."
+              exit 1
+            fi
+
+            echo "Conversion disabled. Preserving original video."
+            mv "$VIDEO" "$DEST"
+
+          fi
+
+          echo "Final video:"
+          ls -lh "$DEST"
 
       - name: Generate timeline
         run: |
           set -e
-          cd downloads
+          cd output
 
           BASE="${OUTPUT_FILENAME%.*}"
 
-          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUTPUT_FILENAME" | awk '{print int($1+0.999999)}')
+          DURATION=$(ffprobe \
+            -v error \
+            -show_entries format=duration \
+            -of csv=p=0 \
+            "$OUTPUT_FILENAME" | awk '{print int($1+0.999999)}')
 
           if [ -z "$DURATION" ] || [ "$DURATION" -lt 1 ]; then
-            echo "bad duration"
+            echo "::error::Invalid video duration."
             exit 1
           fi
 
           INTERVAL=10
           W=160
           H=90
+
           COUNT=$(( (DURATION + INTERVAL - 1) / INTERVAL ))
           COLS=$(awk -v c=$COUNT 'BEGIN{r=int(sqrt(c)); if(r*r<c)r++; print r}')
           ROWS=$(( (COUNT + COLS - 1) / COLS ))
 
           ffmpeg -hide_banner -loglevel error -y \
             -i "$OUTPUT_FILENAME" \
-            -vf "fps=1/$INTERVAL:start_time=0:round=up,scale=$W:$H,tile=${COLS}x${ROWS}" \
+            -vf "fps=1/$INTERVAL:start_time=0:round=down,scale=$W:$H,tile=${COLS}x${ROWS}" \
             -frames:v 1 sprite.png
 
           cwebp -q 70 sprite.png -o "$BASE.webp"
@@ -135,23 +297,41 @@ jobs:
               Y=$(( (i / COLS) * H ))
 
               printf '%02d:%02d:%02d.000 --> %02d:%02d:%02d.000\n%s.webp#xywh=%d,%d,%d,%d\n\n' \
-                $((START/3600)) $((START%3600/60)) $((START%60)) \
-                $((END/3600)) $((END%3600/60)) $((END%60)) \
+                $((START/3600)) \
+                $((START%3600/60)) \
+                $((START%60)) \
+                $((END/3600)) \
+                $((END%3600/60)) \
+                $((END%60)) \
                 "$BASE" $X $Y $W $H
             done
+
           } > "$BASE.vtt"
 
           rm -f sprite.png
+
           ls -lh "$BASE.webp" "$BASE.vtt"
 
       - name: Upload video and timeline to R2
         run: |
           set -e
-          cd downloads
+          cd output
 
           BASE="${OUTPUT_FILENAME%.*}"
-          RCLONE_FLAGS="--s3-no-check-bucket --progress --stats 30s --retries 999 --low-level-retries 999"
 
-          rclone copyto "$OUTPUT_FILENAME" "r2:${R2_PATH}/${OUTPUT_FILENAME}" $RCLONE_FLAGS
-          rclone copyto "$BASE.webp" "r2:${TIMELINES_PATH}/$BASE.webp" $RCLONE_FLAGS
-          rclone copyto "$BASE.vtt" "r2:${TIMELINES_PATH}/$BASE.vtt" $RCLONE_FLAGS
+          RCLONE_FLAGS=(
+            --s3-no-check-bucket
+            --progress
+            --stats 30s
+            --retries 999
+            --low-level-retries 999
+          )
+
+          rclone copyto "$OUTPUT_FILENAME" \
+            "r2:${R2_PATH}/${OUTPUT_FILENAME}" "${RCLONE_FLAGS[@]}"
+
+          rclone copyto "$BASE.webp" \
+            "r2:${TIMELINES_PATH}/$BASE.webp" "${RCLONE_FLAGS[@]}"
+
+          rclone copyto "$BASE.vtt" \
+            "r2:${TIMELINES_PATH}/$BASE.vtt" "${RCLONE_FLAGS[@]}"
