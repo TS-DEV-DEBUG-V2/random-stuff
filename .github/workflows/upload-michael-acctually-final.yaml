@@ -45,7 +45,7 @@ jobs:
             --split=16 \
             --summary-interval=30 \
             --bt-save-metadata=false \
-            "$GITHUB_WORKSPACE/$MAGNET"
+            "$MAGNET"
           echo "Downloaded files:"
           find downloads -type f -exec ls -lh {} \;
       - name: Rename mp4
