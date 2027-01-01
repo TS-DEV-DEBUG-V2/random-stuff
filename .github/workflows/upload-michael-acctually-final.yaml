@@ -1,4 +1,4 @@
-name: a upload christmas chronicals 2
+name: a upload avengers doomsday
 on:
   workflow_dispatch:
 jobs:
