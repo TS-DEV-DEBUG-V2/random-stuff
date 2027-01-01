@@ -1,21 +1,26 @@
 name: a upload avengers doomsday
+
 on:
   workflow_dispatch:
+
 jobs:
   copy:
     runs-on: ubuntu-latest
     timeout-minutes: 350
+
     env:
       MAGNET: "magnet:?xt=urn:btih:0DB8D1EE7EE01062E2E321838F2BCBC167B2CC26&dn=Avengers%20Doomsday%202026%20iNTERNAL%201080p%2010bit%20HDRip%202CH%20x265%20HEVC-ASP&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Ftracker.bittor.pw%3A1337%2Fannounce&tr=udp%3A%2F%2Fpublic.popcorn-tracker.org%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.dler.org%3A6969%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fglotorrents.pw%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftorrent.gresille.org%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337&tr=udp%3A%2F%2Ftracker.internetwarriors.net%3A1337"
       OUTPUT_FILENAME: "avengers-doomsday.mp4"
       R2_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/movies"
       TIMELINES_PATH: "nostaligafun-files/games/games-accualy/APPS/MovieApp_Data/files/timelines/movies"
+
     steps:
       - name: Install deps
         run: |
           curl https://rclone.org/install.sh | sudo bash
           sudo apt-get update
           sudo apt-get install -y aria2 ffmpeg webp
+
       - name: Write rclone config
         env:
           R2_ACCESS_KEY: ${{ secrets.R2_ACCESS_KEY }}
@@ -33,7 +38,9 @@ jobs:
           acl = private
           EOF
           chmod 600 ~/.config/rclone/rclone.conf
+
       - uses: actions/checkout@v4
+
       - name: Download from torrent
         run: |
           mkdir -p downloads
@@ -46,62 +53,105 @@ jobs:
             --summary-interval=30 \
             --bt-save-metadata=false \
             "$MAGNET"
+
           echo "Downloaded files:"
           find downloads -type f -exec ls -lh {} \;
-      - name: Rename mp4
+
+      - name: Convert HEVC MKV to H264 MP4
         run: |
-          MP4=$(find downloads -type f -iname "*.mp4" ! -iname "*sample*" | head -n1)
-          if [ -z "$MP4" ]; then
-            echo "No valid .mp4 file found in download (excluding Sample)"
+          set -e
+
+          MKV=$(find downloads -type f -iname "*.mkv" ! -iname "*sample*" | head -n1)
+
+          if [ -z "$MKV" ]; then
+            echo "No valid MKV file found"
             find downloads -type f
             exit 1
           fi
-          echo "Found mp4: $MP4"
-          RENAMED="downloads/$OUTPUT_FILENAME"
-          mv "$MP4" "$RENAMED"
-          ls -lh "$RENAMED"
+
+          echo "Original file:"
+          ls -lh "$MKV"
+
+          ffmpeg -hide_banner -y -stats \
+            -i "$MKV" \
+            -map 0:v:0 \
+            -map '0:a:0?' \
+            -c:v libx264 \
+            -preset veryfast \
+            -crf 20 \
+            -pix_fmt yuv420p \
+            -c:a aac \
+            -profile:a aac_low \
+            -b:a 192k \
+            -ac 2 \
+            -sn \
+            -dn \
+            -movflags +faststart \
+            "downloads/$OUTPUT_FILENAME"
+
+          echo "Converted file:"
+          ls -lh "downloads/$OUTPUT_FILENAME"
+
+          rm -f "$MKV"
+
       - name: Generate timeline
         run: |
           set -e
           cd downloads
+
           BASE="${OUTPUT_FILENAME%.*}"
-          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUTPUT_FILENAME" | cut -d. -f1)
+
+          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUTPUT_FILENAME" | awk '{print int($1+0.999999)}')
+
           if [ -z "$DURATION" ] || [ "$DURATION" -lt 1 ]; then
             echo "bad duration"
             exit 1
           fi
+
           INTERVAL=10
           W=160
           H=90
           COUNT=$(( (DURATION + INTERVAL - 1) / INTERVAL ))
           COLS=$(awk -v c=$COUNT 'BEGIN{r=int(sqrt(c)); if(r*r<c)r++; print r}')
-          ffmpeg -hide_banner -loglevel error -y -i "$OUTPUT_FILENAME" \
-            -vf "fps=1/$INTERVAL,scale=$W:$H,tile=${COLS}x${COLS}" \
+          ROWS=$(( (COUNT + COLS - 1) / COLS ))
+
+          ffmpeg -hide_banner -loglevel error -y \
+            -i "$OUTPUT_FILENAME" \
+            -vf "fps=1/$INTERVAL:start_time=0:round=up,scale=$W:$H,tile=${COLS}x${ROWS}" \
             -frames:v 1 sprite.png
+
           cwebp -q 70 sprite.png -o "$BASE.webp"
+
           {
             echo "WEBVTT"
             echo ""
+
             for ((i=0; i<COUNT; i++)); do
               START=$((i * INTERVAL))
               END=$((START + INTERVAL))
               [ $END -gt $DURATION ] && END=$DURATION
+
               X=$(( (i % COLS) * W ))
               Y=$(( (i / COLS) * H ))
+
               printf '%02d:%02d:%02d.000 --> %02d:%02d:%02d.000\n%s.webp#xywh=%d,%d,%d,%d\n\n' \
                 $((START/3600)) $((START%3600/60)) $((START%60)) \
                 $((END/3600)) $((END%3600/60)) $((END%60)) \
                 "$BASE" $X $Y $W $H
             done
           } > "$BASE.vtt"
+
           rm -f sprite.png
           ls -lh "$BASE.webp" "$BASE.vtt"
+
       - name: Upload video and timeline to R2
         run: |
           set -e
           cd downloads
+
           BASE="${OUTPUT_FILENAME%.*}"
           RCLONE_FLAGS="--s3-no-check-bucket --progress --stats 30s --retries 999 --low-level-retries 999"
+
           rclone copyto "$OUTPUT_FILENAME" "r2:${R2_PATH}/${OUTPUT_FILENAME}" $RCLONE_FLAGS
           rclone copyto "$BASE.webp" "r2:${TIMELINES_PATH}/$BASE.webp" $RCLONE_FLAGS
-          rclone copyto "$BASE.vtt"  "r2:${TIMELINES_PATH}/$BASE.vtt"  $RCLONE_FLAGS
+          rclone copyto "$BASE.vtt" "r2:${TIMELINES_PATH}/$BASE.vtt" $RCLONE_FLAGS
